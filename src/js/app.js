@@ -7,20 +7,33 @@ const POLICY_DEFAULTS = {
   "ltv-first": 70,
   "ltv-low": 60,
   "ltv-none": 40,
-  "ltv-one": 50,
+  "ltv-one": 40,
   "small-seoul": 5500,
   "small-capital": 4800,
   "small-metro": 2800,
-  "small-other": 2000,
+  "small-other": 2500,
   "bok-deposit-rate": 3.83,
   "stress-capital": 3.0,
   "stress-local": 0.75,
   "stress-other": 1.5,
-  "prepay-rate": 0.58,
+  "prepay-estate-fixed": 1.0,
+  "prepay-estate-variable": 0.66,
+  "prepay-etc-fixed": 0.78,
+  "prepay-etc-variable": 0.54,
+  "prepay-credit-fixed": 0.35,
+  "prepay-credit-variable": 0.33,
   "prepay-period": 3,
   "dsr-limit1": 40,
   "dsr-limit2": 50,
 };
+
+// 기본값이 바뀐 키는 저장된 옛 값을 버려야 배포 후에도 반영된다.
+// 기본값을 고칠 때 POLICY_VERSION을 올리고 해당 키를 등록한다.
+const POLICY_VERSION = 2;
+const POLICY_RESET_KEYS = {
+  2: ["ltv-one", "small-other"],
+};
+const POLICY_AS_OF = "2026-11-23";
 
 let policyVars = { ...POLICY_DEFAULTS };
 let policyDraft = {}; // 임시 수정값 (설정 저장 전까지 반영 안 됨)
@@ -28,7 +41,15 @@ let policyDraft = {}; // 임시 수정값 (설정 저장 전까지 반영 안 �
 function loadPolicy() {
   try {
     const saved = localStorage.getItem("bnk_policy");
-    if (saved) Object.assign(policyVars, JSON.parse(saved));
+    if (!saved) return;
+    const values = JSON.parse(saved);
+    const savedVersion =
+      parseInt(localStorage.getItem("bnk_policy_version"), 10) || 1;
+    for (let v = savedVersion + 1; v <= POLICY_VERSION; v++) {
+      (POLICY_RESET_KEYS[v] || []).forEach((key) => delete values[key]);
+    }
+    Object.assign(policyVars, values);
+    if (savedVersion < POLICY_VERSION) savePolicy();
   } catch (e) {
     /* ignore */
   }
@@ -36,6 +57,58 @@ function loadPolicy() {
 
 function savePolicy() {
   localStorage.setItem("bnk_policy", JSON.stringify(policyVars));
+  localStorage.setItem("bnk_policy_version", String(POLICY_VERSION));
+}
+
+function getLtvRate(purpose, regulated, houses) {
+  const table = {
+    purchase: {
+      regulated: {
+        first: getPolicy("ltv-first"),
+        "low-income": getPolicy("ltv-low"),
+        none: getPolicy("ltv-none"),
+        "one-dispose": getPolicy("ltv-one"),
+        one: getPolicy("ltv-one"),
+        multi: 0,
+      },
+      "non-regulated": {
+        first: 80,
+        "low-income": 70,
+        none: 70,
+        "one-dispose": 70,
+        one: 70,
+        multi: 60,
+      },
+    },
+    living: {
+      regulated: {
+        first: 40,
+        "low-income": 40,
+        none: 40,
+        "one-dispose": 40,
+        one: 40,
+        multi: 0,
+      },
+      "non-regulated": {
+        first: 70,
+        "low-income": 70,
+        none: 70,
+        "one-dispose": 70,
+        one: 70,
+        multi: 60,
+      },
+    },
+  };
+  return table[purpose]?.[regulated]?.[houses] ?? 0;
+}
+
+// 수도권·규제지역 금액 상한: 구입은 주택가격 구간별, 생활안정자금은 1억
+function getAbsLimit(purpose, regulated, housePrice) {
+  if (regulated !== "regulated") return { limit: Infinity, text: "" };
+  if (purpose === "living") return { limit: 100000000, text: "1억" };
+  if (housePrice <= 1500000000) return { limit: 600000000, text: "6억" };
+  if (housePrice <= 2500000000) return { limit: 400000000, text: "4억" };
+  return { limit: 200000000, text: "2억" };
 }
 
 function getPolicy(key) {
@@ -107,6 +180,13 @@ function restoreFormSnapshot(tabId, snap) {
   Object.entries(snap).forEach(([key, val]) => {
     if (key.startsWith("toggle:")) {
       const field = key.replace("toggle:", "");
+      // TODO(제거 예정 2027-06-30): 세금우대·저율과세 토글 삭제 전 이력을 직접입력 세율로 복원
+      const legacyTax = { prefer: "9.5", low: "1.4" }[val];
+      if (legacyTax && field.endsWith("-tax-type")) {
+        val = "custom";
+        document.getElementById(field.replace("-type", "-custom")).value =
+          legacyTax;
+      }
       const group = panel.querySelector(`.toggle-group[data-field="${field}"]`);
       if (group) {
         group
@@ -273,14 +353,14 @@ function renderHistory() {
   lastFilteredHistory = filtered;
 
   if (filtered.length === 0) {
-    list.innerHTML = `<div class="empty-state"><div class="empty-state__icon">&#128196;</div><div class="empty-state__text">계산 이력이 없습니다</div></div>`;
+    list.innerHTML = `<div class="empty-state"><div class="empty-state__icon">${ICON_DOC}</div><div class="empty-state__text">계산 이력이 없습니다</div></div>`;
     return;
   }
 
   list.innerHTML =
     filtered
       .map((h, idx) => {
-        const meta = TAB_META[h.tab] || { label: h.tab, icon: "📋" };
+        const meta = TAB_META[h.tab] || { label: h.tab, icon: ICON_DOC };
         const memo = h.snapshot?.__memo
           ? `<div class="history-item__memo">${h.snapshot.__memo}</div>`
           : "";
@@ -345,8 +425,8 @@ function toggleFavorite(tab) {
 // THEME
 // ══════════════════════════════════════════════════════
 function loadTheme() {
-  const saved = localStorage.getItem("bnk_theme") || "light";
-  applyTheme(saved);
+  const osDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+  applyTheme(localStorage.getItem("bnk_theme") || (osDark ? "dark" : "light"));
 }
 
 function applyTheme(theme) {
@@ -417,13 +497,17 @@ function getTaxRate(field) {
       return 0.154;
     case "exempt":
       return 0;
-    case "prefer":
-      return 0.095;
-    case "low":
-      return 0.014;
+    case "custom":
+      return parseNum(field.replace("-type", "-custom")) / 100;
     default:
       return 0.154;
   }
+}
+
+function getPrepayRate() {
+  return getPolicy(
+    `prepay-${getToggle("pre-collateral")}-${getToggle("pre-rate-type")}`,
+  );
 }
 
 function showToast(msg, focusId) {
@@ -443,19 +527,25 @@ function showToast(msg, focusId) {
 // ══════════════════════════════════════════════════════
 // TAB DATA
 // ══════════════════════════════════════════════════════
+const svgIcon = (shapes) =>
+  `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${shapes}</svg>`;
+const ICON_DOC = svgIcon(
+  '<path d="M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5"/>',
+);
+
 const TAB_META = {
-  calc: { label: "계산기", icon: "🔢", category: "basic" },
-  todo: { label: "할일", icon: "✅", category: "basic" },
-  history: { label: "이력", icon: "📋", category: "basic" },
-  deposit: { label: "예금", icon: "💰", category: "deposit" },
-  savings: { label: "적금", icon: "🏦", category: "deposit" },
-  loan: { label: "대출", icon: "💳", category: "loan" },
-  mortgage: { label: "주담대종합", icon: "🏠", category: "loan" },
-  ltv: { label: "LTV", icon: "📊", category: "loan" },
-  dti: { label: "DTI", icon: "📈", category: "loan" },
-  dsr: { label: "DSR", icon: "📉", category: "loan" },
-  rti: { label: "RTI", icon: "🏢", category: "loan" },
-  prepay: { label: "중도상환", icon: "🔄", category: "loan" },
+  calc: { label: "계산기", icon: svgIcon('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"/>'), category: "basic" },
+  todo: { label: "할일", icon: svgIcon('<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>'), category: "basic" },
+  history: { label: "이력", icon: svgIcon('<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>'), category: "basic" },
+  deposit: { label: "예금", icon: svgIcon('<circle cx="12" cy="12" r="8"/><path d="M9 9l1.5 6 1.5-4 1.5 4L15 9M8.5 12h7"/>'), category: "deposit" },
+  savings: { label: "적금", icon: svgIcon('<ellipse cx="12" cy="7" rx="7" ry="3"/><path d="M5 7v5c0 1.7 3.1 3 7 3s7-1.3 7-3V7M5 12v5c0 1.7 3.1 3 7 3s7-1.3 7-3v-5"/>'), category: "deposit" },
+  loan: { label: "대출", icon: svgIcon('<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M3 10h18M7 15h3"/>'), category: "loan" },
+  mortgage: { label: "주담대종합", icon: svgIcon('<path d="M4 11l8-7 8 7M6 10v9h12v-9M10 19v-5h4v5"/>'), category: "loan" },
+  ltv: { label: "LTV", icon: svgIcon('<path d="M5 20V11M12 20V4M19 20v-6M3 20h18"/>'), category: "loan" },
+  dti: { label: "DTI", icon: svgIcon('<path d="M4 17l5-5 4 3 7-8M15 7h5v5"/>'), category: "loan" },
+  dsr: { label: "DSR", icon: svgIcon('<path d="M4 7l5 5 4-3 7 8M15 17h5v-5"/>'), category: "loan" },
+  rti: { label: "RTI", icon: svgIcon('<rect x="6" y="3" width="12" height="18" rx="1"/><path d="M10 8h.01M14 8h.01M10 12h.01M14 12h.01M11 21v-4h2v4"/>'), category: "loan" },
+  prepay: { label: "중도상환", icon: svgIcon('<path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3M18 3v4h-4M6 21v-4h4"/>'), category: "loan" },
 };
 
 const TAB_ORDER = Object.keys(TAB_META);
@@ -627,6 +717,10 @@ document.addEventListener("click", (e) => {
     .querySelectorAll(".toggle-btn")
     .forEach((b) => b.classList.remove("active"));
   btn.classList.add("active");
+
+  if (["pre-collateral", "pre-rate-type"].includes(group.dataset.field)) {
+    document.getElementById("pre-fee-rate").value = getPrepayRate().toFixed(2);
+  }
 
   // Show/hide 송금수수료 field
   if (group.dataset.field === "ex-type") {
@@ -882,7 +976,7 @@ function syncPolicyToForms() {
   // 중도상환 기본값 sync
   const preRate = document.getElementById("pre-fee-rate");
   if (preRate && !preRate.dataset.userEdited)
-    preRate.value = getPolicy("prepay-rate").toFixed(2);
+    preRate.value = getPrepayRate().toFixed(2);
   const prePeriod = document.getElementById("pre-fee-period");
   if (prePeriod && !prePeriod.dataset.userEdited)
     prePeriod.value = getPolicy("prepay-period");
@@ -1363,60 +1457,16 @@ function calcLTV() {
   if (housePrice <= 0)
     return showToast("담보주택 시세를 입력해주세요.", "ltv-house-price");
 
-  const ltvTable = {
-    purchase: {
-      regulated: {
-        first: getPolicy("ltv-first"),
-        "low-income": getPolicy("ltv-low"),
-        none: getPolicy("ltv-none"),
-        "one-dispose": getPolicy("ltv-one"),
-        multi: 0,
-      },
-      "non-regulated": {
-        first: 80,
-        none: 70,
-        "one-dispose": 60,
-        multi: 50,
-        "low-income": 70,
-      },
-    },
-    living: {
-      regulated: {
-        "one-dispose": 40,
-        multi: 0,
-        first: 40,
-        none: 40,
-        "low-income": 40,
-      },
-      "non-regulated": {
-        "one-dispose": 70,
-        multi: 60,
-        first: 70,
-        none: 70,
-        "low-income": 70,
-      },
-    },
-  };
-
-  const ltvRate = ltvTable[purpose]?.[regulated]?.[houses] ?? 0;
+  const ltvRate = getLtvRate(purpose, regulated, houses);
   const ltvLimit = Math.ceil(
     (housePrice * ltvRate) / 100 - existingLoan - smallDeposit,
   );
 
-  let absLimit = Infinity,
-    absLimitText = "";
-  if (regulated === "regulated" && purpose === "purchase") {
-    if (housePrice <= 1500000000) {
-      absLimit = 600000000;
-      absLimitText = "6억원";
-    } else if (housePrice <= 2500000000) {
-      absLimit = 400000000;
-      absLimitText = "4억원";
-    } else {
-      absLimit = 200000000;
-      absLimitText = "2억원";
-    }
-  }
+  const { limit: absLimit, text: absLimitText } = getAbsLimit(
+    purpose,
+    regulated,
+    housePrice,
+  );
 
   const maxLoan = Math.max(0, Math.min(ltvLimit, absLimit));
   const housesLabel = {
@@ -1429,9 +1479,9 @@ function calcLTV() {
 
   const body = document.getElementById("ltv-result-body");
   body.innerHTML = `
-    <div class="result-row"><span class="result-row__label">적용 LTV</span><span class="result-row__value" style="color:var(--primary);font-size:16px;font-weight:800">${ltvRate}%</span></div>
+    <div class="result-row"><span class="result-row__label">적용 LTV</span><span class="result-row__value result-row__value--accent">${ltvRate}%</span></div>
     <div class="result-row"><span class="result-row__label">LTV 기준 한도</span><span class="result-row__value">${fmt(Math.max(0, ltvLimit))}</span></div>
-    ${absLimit < Infinity ? `<div class="result-row"><span class="result-row__label">절대한도</span><span class="result-row__value">${absLimitText} (${fmt(absLimit)})</span></div>` : ""}
+    ${absLimit < Infinity ? `<div class="result-row"><span class="result-row__label">절대한도</span><span class="result-row__value">${absLimitText}원 (${fmt(absLimit)})</span></div>` : ""}
     <hr class="result-divider">
     <div class="result-highlight"><div class="result-highlight__label">최대 대출 가능 금액</div><div class="result-highlight__value">${fmt(maxLoan).replace("원", "<span>원</span>")}</div></div>
     <div class="cond-badges">
@@ -1439,7 +1489,7 @@ function calcLTV() {
       <span class="cond-badge">${housesLabel[houses] || houses}</span>
       <span class="cond-badge">${regulated === "regulated" ? "규제지역" : "비규제지역"}</span>
     </div>
-    <div class="disclaimer">규정 기준일: 2026-04-05<br>입력 정보 기반 예상 금액입니다. 정확한 금액은 금융사 확인 필요.</div>
+    <div class="disclaimer">규정 기준일: ${POLICY_AS_OF}<br>입력 정보 기반 예상 금액입니다. 정확한 금액은 금융사 확인 필요.</div>
   `;
   document.getElementById("ltv-result").style.display = "";
   addRecentCalc("ltv", "LTV " + ltvRate + "% / " + fmt(maxLoan));
@@ -1470,7 +1520,7 @@ function calcDTI() {
     <div class="result-row"><span class="result-row__label">기타대출 연이자</span><span class="result-row__value">${fmt(otherInterest)}</span></div>
     <hr class="result-divider">
     <div class="result-highlight"><div class="result-highlight__label">DTI</div><div class="result-highlight__value">${fmtPercent(dti)}</div></div>
-    <p style="text-align:center;font-size:10.5px;color:var(--text-sub);margin-top:4px">(신DTI 기준: 보유 주담대 원리금 포함)</p>
+    <p class="result-note">(신DTI 기준: 보유 주담대 원리금 포함)</p>
     <div class="disclaimer">예상 수치이며 실제와 다를 수 있습니다.</div>
   `;
   document.getElementById("dti-result").style.display = "";
@@ -1541,7 +1591,7 @@ function calcDSR() {
       <div class="stress-card__row"><span>심사금리</span><span class="stress-card__value">${rate.toFixed(1)}% + ${actualAdded.toFixed(1)}% = ${stressRate.toFixed(1)}%</span></div>
       <div class="stress-highlight">${fmtPercent(stressDsr)}</div>
     </div>
-    <div class="disclaimer">규정 기준일: 2026-04-05 | 예상 수치이며 실제와 다를 수 있습니다.</div>
+    <div class="disclaimer">규정 기준일: ${POLICY_AS_OF} | 예상 수치이며 실제와 다를 수 있습니다.</div>
   `;
   document.getElementById("dsr-result").style.display = "";
   addRecentCalc(
@@ -1821,7 +1871,7 @@ function calcPrepay() {
     feeText = "";
   if (remaining <= 0) {
     feeText =
-      '<span style="color:var(--green);font-weight:700">부과기간 경과 — 수수료 없음</span>';
+      '<span class="result-ok">부과기간 경과 — 수수료 없음</span>';
   } else {
     fee = Math.ceil(amount * feeRate * (remaining / feePeriodDays));
     feeText = fmt(fee).replace("원", "<span>원</span>");
@@ -1835,7 +1885,7 @@ function calcPrepay() {
     <div class="result-row"><span class="result-row__label">경과일수 / 잔존일수</span><span class="result-row__value">${elapsed.toLocaleString()}일 / ${remaining.toLocaleString()}일</span></div>
     <hr class="result-divider">
     <div class="result-highlight"><div class="result-highlight__label">예상 중도상환수수료</div><div class="result-highlight__value">${feeText}</div></div>
-    ${fee > 0 ? `<p style="text-align:center;font-size:10.5px;color:var(--text-sub);margin-top:6px">${amount.toLocaleString()} × ${(feeRate * 100).toFixed(2)}% × (${remaining}/${feePeriodDays})</p>` : ""}
+    ${fee > 0 ? `<p class="result-note">${amount.toLocaleString()} × ${(feeRate * 100).toFixed(2)}% × (${remaining}/${feePeriodDays})</p>` : ""}
   `;
   document.getElementById("pre-result").style.display = "";
   addRecentCalc("prepay", fee > 0 ? "수수료 " + fmt(fee) : "수수료 없음");
@@ -1908,61 +1958,14 @@ function calcMortgage() {
   if (income <= 0) return showToast("연소득을 입력해주세요.", "mort-income");
 
   // ─── LTV 한도 ───
-  const ltvTable = {
-    purchase: {
-      regulated: {
-        first: getPolicy("ltv-first"),
-        "low-income": getPolicy("ltv-low"),
-        none: getPolicy("ltv-none"),
-        "one-dispose": getPolicy("ltv-one"),
-        one: getPolicy("ltv-one"),
-        multi: 0,
-      },
-      "non-regulated": {
-        first: 80,
-        "low-income": 70,
-        none: 70,
-        "one-dispose": 60,
-        one: 60,
-        multi: 50,
-      },
-    },
-    living: {
-      regulated: {
-        first: 40,
-        "low-income": 40,
-        none: 40,
-        "one-dispose": 40,
-        one: 40,
-        multi: 0,
-      },
-      "non-regulated": {
-        first: 70,
-        "low-income": 70,
-        none: 70,
-        "one-dispose": 70,
-        one: 70,
-        multi: 60,
-      },
-    },
-  };
-  const ltvRate = ltvTable[purpose]?.[regulated]?.[houses] ?? 0;
+  const ltvRate = getLtvRate(purpose, regulated, houses);
   const ltvGross = Math.ceil((housePrice * ltvRate) / 100 - smallDeposit);
 
-  let absLimit = Infinity,
-    absLimitText = "";
-  if (regulated === "regulated" && purpose === "purchase") {
-    if (housePrice <= 1500000000) {
-      absLimit = 600000000;
-      absLimitText = "6억";
-    } else if (housePrice <= 2500000000) {
-      absLimit = 400000000;
-      absLimitText = "4억";
-    } else {
-      absLimit = 200000000;
-      absLimitText = "2억";
-    }
-  }
+  const { limit: absLimit, text: absLimitText } = getAbsLimit(
+    purpose,
+    regulated,
+    housePrice,
+  );
   const ltvLimit = Math.max(0, Math.min(ltvGross, absLimit));
 
   // ─── 각 규제별 한도 계산 (단위금액당 연상환액 기준 역산) ───
@@ -2077,12 +2080,12 @@ function calcMortgage() {
     <div class="dash-card">
       <div class="dash-card__label">DTI ${isLimited ? "<small>(가능한도 기준)</small>" : ""}</div>
       <div class="dash-card__percent">${isLimited ? compDti.toFixed(1) : reqDti.toFixed(1)}%</div>
-      <div class="dash-card__sub">한도 ${fmtShort(Math.max(0, dtiLimit))}${isLimited && reqDti > dtiCap ? ' <span style="color:var(--red)">초과</span>' : ""}</div>
+      <div class="dash-card__sub">한도 ${fmtShort(Math.max(0, dtiLimit))}${isLimited && reqDti > dtiCap ? ' <span class="text-red">초과</span>' : ""}</div>
     </div>
     <div class="dash-card">
       <div class="dash-card__label">DSR ${isLimited ? "<small>(가능한도 기준)</small>" : ""}</div>
       <div class="dash-card__percent">${isLimited ? compDsr.toFixed(1) : reqDsr.toFixed(1)}%</div>
-      <div class="dash-card__sub">한도 ${fmtShort(Math.max(0, dsrLimit))}${isLimited && reqDsr > dsrCap ? ' <span style="color:var(--red)">초과</span>' : ""}</div>
+      <div class="dash-card__sub">한도 ${fmtShort(Math.max(0, dsrLimit))}${isLimited && reqDsr > dsrCap ? ' <span class="text-red">초과</span>' : ""}</div>
     </div>
     <div class="dash-card dash-card--stress">
       <div class="dash-card__label">스트레스 DSR</div>
@@ -2094,15 +2097,15 @@ function calcMortgage() {
   const comp = document.getElementById("mort-comp-limit");
   if (isLimited) {
     comp.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-        <div style="text-align:center;flex:1">
-          <div style="font-size:10px;opacity:0.8">희망 대출금액</div>
-          <div style="font-size:18px;font-weight:700;text-decoration:line-through;opacity:0.5">${fmtShort(loanAmount)}</div>
+      <div class="comp-compare">
+        <div class="comp-compare__col">
+          <div class="comp-compare__label">희망 대출금액</div>
+          <div class="comp-compare__from">${fmtShort(loanAmount)}</div>
         </div>
-        <div style="font-size:18px;opacity:0.5">→</div>
-        <div style="text-align:center;flex:1">
-          <div style="font-size:10px;opacity:0.8">가능 한도</div>
-          <div style="font-size:22px;font-weight:800">${fmtShort(compLimit)}</div>
+        <div class="comp-compare__arrow">→</div>
+        <div class="comp-compare__col">
+          <div class="comp-compare__label">가능 한도</div>
+          <div class="comp-compare__to">${fmtShort(compLimit)}</div>
         </div>
       </div>
       <div class="comp-limit__detail">
@@ -2144,6 +2147,9 @@ document.getElementById("titleLogo").addEventListener("dblclick", () => {
 // ══════════════════════════════════════════════════════
 (function init() {
   loadPolicy();
+  document.querySelectorAll(".js-policy-date").forEach((el) => {
+    el.textContent = POLICY_AS_OF;
+  });
   loadFavorites();
   loadTheme();
   applyCustomFont();
@@ -2385,7 +2391,7 @@ document.getElementById("titleLogo").addEventListener("dblclick", () => {
 
     if (todos.length === 0) {
       list.innerHTML =
-        '<div class="empty-state"><div class="empty-state__icon">✅</div><div class="empty-state__text">할일이 없습니다</div></div>';
+        `<div class="empty-state"><div class="empty-state__icon">${TAB_META.todo.icon}</div><div class="empty-state__text">할일이 없습니다</div></div>`;
       if (clearBtn) clearBtn.style.display = "none";
       return;
     }

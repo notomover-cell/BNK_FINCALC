@@ -112,8 +112,11 @@
           <div class="toggle-group" data-field="dep-tax-type">
             <button class="toggle-btn active" tabindex="-1" data-value="normal">일반과세<br><small>15.4%</small></button>
             <button class="toggle-btn" tabindex="-1" data-value="exempt">비과세</button>
-            <button class="toggle-btn" tabindex="-1" data-value="prefer">세금우대<br><small>9.5%</small></button>
-            <button class="toggle-btn" tabindex="-1" data-value="low">저율과세<br><small>1.4%</small></button>
+            <button class="toggle-btn" tabindex="-1" data-value="custom">직접입력</button>
+          </div>
+          <div class="input-wrap tax-custom">
+            <input type="text" id="dep-tax-custom" placeholder="0.0" inputmode="decimal">
+            <span class="input-wrap__suffix">%</span>
           </div>
         </div>
         <div class="action-row">
@@ -205,8 +208,11 @@
           <div class="toggle-group" data-field="sav-tax-type">
             <button class="toggle-btn active" tabindex="-1" data-value="normal">일반과세<br><small>15.4%</small></button>
             <button class="toggle-btn" tabindex="-1" data-value="exempt">비과세</button>
-            <button class="toggle-btn" tabindex="-1" data-value="prefer">세금우대<br><small>9.5%</small></button>
-            <button class="toggle-btn" tabindex="-1" data-value="low">저율과세<br><small>1.4%</small></button>
+            <button class="toggle-btn" tabindex="-1" data-value="custom">직접입력</button>
+          </div>
+          <div class="input-wrap tax-custom">
+            <input type="text" id="sav-tax-custom" placeholder="0.0" inputmode="decimal">
+            <span class="input-wrap__suffix">%</span>
           </div>
         </div>
         <div class="action-row">
@@ -511,7 +517,7 @@
           <div class="dash-grid" id="mort-dash"></div>
           <div class="comp-limit" id="mort-comp-limit"></div>
           <div class="disclaimer">
-            규정 기준일: 2026-04-05 | 현행 규정과 다를 수 있으므로 반드시 확인 후 안내하시기 바랍니다.
+            규정 기준일: <span class="js-policy-date"></span> | 현행 규정과 다를 수 있으므로 반드시 확인 후 안내하시기 바랍니다.
           </div>
         </div>
       </div>
@@ -874,9 +880,24 @@
           </div>
         </div>
         <div class="field">
+          <label class="field__label">담보 구분</label>
+          <div class="toggle-group" data-field="pre-collateral">
+            <button class="toggle-btn active" tabindex="-1" data-value="estate">부동산·동산담보</button>
+            <button class="toggle-btn" tabindex="-1" data-value="etc">보증서·기타담보</button>
+            <button class="toggle-btn" tabindex="-1" data-value="credit">신용</button>
+          </div>
+        </div>
+        <div class="field">
+          <label class="field__label">금리 유형</label>
+          <div class="toggle-group" data-field="pre-rate-type">
+            <button class="toggle-btn" tabindex="-1" data-value="fixed">고정금리</button>
+            <button class="toggle-btn active" tabindex="-1" data-value="variable">변동금리</button>
+          </div>
+        </div>
+        <div class="field">
           <label class="field__label">수수료율 <span class="badge-policy">정책변수</span></label>
           <div class="input-wrap">
-            <input type="text" id="pre-fee-rate" placeholder="0.00" value="0.58" inputmode="decimal">
+            <input type="text" id="pre-fee-rate" placeholder="0.00" value="0.66" inputmode="decimal">
             <span class="input-wrap__suffix">%</span>
           </div>
         </div>
@@ -1045,7 +1066,7 @@
         </div>
         <div class="settings-field">
           <label class="settings-field__label">1주택 (처분조건부)</label>
-          <div class="input-wrap"><input type="text" id="set-ltv-one" value="50" data-policy="ltv-one"></div>
+          <div class="input-wrap"><input type="text" id="set-ltv-one" value="40" data-policy="ltv-one"></div>
         </div>
       </div>
 
@@ -1057,16 +1078,16 @@
           <div class="input-wrap"><input type="text" id="set-small-seoul" value="5,500" data-policy="small-seoul"></div>
         </div>
         <div class="settings-field">
-          <label class="settings-field__label">수도권 과밀억제권역</label>
+          <label class="settings-field__label">과밀억제권역·세종·용인·화성·김포</label>
           <div class="input-wrap"><input type="text" id="set-small-capital" value="4,800" data-policy="small-capital"></div>
         </div>
         <div class="settings-field">
-          <label class="settings-field__label">광역시/세종/안산/용인/김포/광주</label>
+          <label class="settings-field__label">광역시·안산·광주·파주·이천·평택</label>
           <div class="input-wrap"><input type="text" id="set-small-metro" value="2,800" data-policy="small-metro"></div>
         </div>
         <div class="settings-field">
-          <label class="settings-field__label">기타</label>
-          <div class="input-wrap"><input type="text" id="set-small-other" value="2,000" data-policy="small-other"></div>
+          <label class="settings-field__label">그 밖의 지역</label>
+          <div class="input-wrap"><input type="text" id="set-small-other" value="2,500" data-policy="small-other"></div>
         </div>
       </div>
 
@@ -1100,10 +1121,30 @@
 
       <!-- 중도상환수수료 -->
       <div class="settings-section">
-        <div class="settings-section__title">중도상환수수료</div>
+        <div class="settings-section__title">중도상환수수료 (가계대출, 부산은행 공시)</div>
         <div class="settings-field">
-          <label class="settings-field__label">기본 수수료율 (%)</label>
-          <div class="input-wrap"><input type="text" id="set-prepay-rate" value="0.58" data-policy="prepay-rate"></div>
+          <label class="settings-field__label">부동산·동산담보 · 고정 (%)</label>
+          <div class="input-wrap"><input type="text" id="set-prepay-estate-fixed" value="1.00" data-policy="prepay-estate-fixed"></div>
+        </div>
+        <div class="settings-field">
+          <label class="settings-field__label">부동산·동산담보 · 변동 (%)</label>
+          <div class="input-wrap"><input type="text" id="set-prepay-estate-variable" value="0.66" data-policy="prepay-estate-variable"></div>
+        </div>
+        <div class="settings-field">
+          <label class="settings-field__label">보증서·기타담보 · 고정 (%)</label>
+          <div class="input-wrap"><input type="text" id="set-prepay-etc-fixed" value="0.78" data-policy="prepay-etc-fixed"></div>
+        </div>
+        <div class="settings-field">
+          <label class="settings-field__label">보증서·기타담보 · 변동 (%)</label>
+          <div class="input-wrap"><input type="text" id="set-prepay-etc-variable" value="0.54" data-policy="prepay-etc-variable"></div>
+        </div>
+        <div class="settings-field">
+          <label class="settings-field__label">신용 · 고정 (%)</label>
+          <div class="input-wrap"><input type="text" id="set-prepay-credit-fixed" value="0.35" data-policy="prepay-credit-fixed"></div>
+        </div>
+        <div class="settings-field">
+          <label class="settings-field__label">신용 · 변동 (%)</label>
+          <div class="input-wrap"><input type="text" id="set-prepay-credit-variable" value="0.33" data-policy="prepay-credit-variable"></div>
         </div>
         <div class="settings-field">
           <label class="settings-field__label">기본 부과기간 (년)</label>
